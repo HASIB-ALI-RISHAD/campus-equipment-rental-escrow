@@ -7,8 +7,8 @@ Campus Gear is a local Web3 equipment rental dashboard. Solidity tracks listings
 | Role | Member | Student ID | Contribution area |
 | --- | --- | --- | --- |
 | Smart Contract Engineer | Abir Saha | 23201199 | Registry, listings, escrow state machine, settlement, Foundry tests, and deployment export |
-| Frontend & IPFS Developer | Pending team confirmation | Pending | Role-based forms and dashboards, catalog filters, Pinata uploads, and gateway rendering |
-| Web3 & Event Integrator | Hasib Ali Rishad | Pending | Repository coordination, wallet and event integration, transaction feedback, and documentation |
+| Frontend & IPFS Developer | Arefin Ahmed | 24301384 | Role-based forms and dashboards, catalog filters, Pinata uploads, and gateway rendering |
+| Web3 & Event Integrator | Hasib Ali Rishad | 23101389 | Repository coordination, wallet and event integration, transaction feedback, and documentation |
 
 [Contract interface](CONTRACT_INTERFACE.md) · [Team workflow](COLLABORATION.md)
 
