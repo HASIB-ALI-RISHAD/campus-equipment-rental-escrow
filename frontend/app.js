@@ -11,7 +11,24 @@ const contractAddress = config.CONTRACT_ADDRESS || deployment.address;
 const rpcUrl = config.RPC_URL || "http://127.0.0.1:8545";
 const reader = new JsonRpcProvider(rpcUrl, undefined, { polling: true, pollingInterval: 1000, cacheTimeout: -1 });
 const contract = isAddress(contractAddress) ? new Contract(contractAddress, abi, reader) : null;
-const ethereum = window.ethereum?.providers?.find((provider) => provider.isMetaMask) ?? window.ethereum;
+function resolveEthereum() {
+    let announced = null;
+    const onAnnounce = (event) => {
+        const rdns = event?.detail?.info?.rdns;
+        if (event?.detail?.provider && (rdns === "io.metamask" || rdns === "io.metamask.flask")) {
+            announced = event.detail.provider;
+        }
+    };
+    window.addEventListener?.("eip6963:announceProvider", onAnnounce);
+    window.dispatchEvent?.(new Event("eip6963:requestProvider"));
+    window.removeEventListener?.("eip6963:announceProvider", onAnnounce);
+    if (announced) return announced;
+    const providers = window.ethereum?.providers;
+    return providers?.find((p) => p.isMetaMask && !p.isBraveWallet && !p.isRabby && !p.isPhantom)
+        ?? providers?.find((p) => p.isMetaMask)
+        ?? window.ethereum;
+}
+const ethereum = resolveEthereum();
 
 const ui = Object.fromEntries([
     "connect", "wallet-role", "wallet-name", "wallet-detail", "avatar", "balance", "claim", "register", "list",
@@ -189,9 +206,12 @@ function loadMetadata(listings) {
             if (metadata) {
                 state.metadata.set(cid, metadata);
                 renderEquipment();
+            } else {
+                state.metadata.delete(cid);
             }
         }).catch(() => {
-            // The on-chain listing and IPFS details link stay visible if the gateway is unavailable.
+            // Allow future refreshes to retry while keeping the on-chain listing and IPFS link visible.
+            state.metadata.delete(cid);
         });
     }
 }
@@ -291,7 +311,7 @@ async function connectWallet() {
             try {
                 await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hexChain }] });
             } catch (error) {
-                if (error.code !== 4902) throw error;
+                if (error?.code !== 4902 && error?.data?.originalError?.code !== 4902) throw error;
                 await ethereum.request({ method: "wallet_addEthereumChain", params: [{
                     chainId: hexChain, chainName: "Anvil Localhost", rpcUrls: [rpcUrl],
                     nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
@@ -398,9 +418,13 @@ async function transactionArgs(key, target, form) {
             return [fee, deposit, await pinJSONToIPFS({ title, description, photoCID })];
         }
         case "book": {
-            const pickup = Date.parse(form.get("pickup")) / 1000;
-            const returns = Date.parse(form.get("return")) / 1000;
-            if (!(pickup > Number(state.now) && returns > pickup)) throw new Error(contractErrors.InvalidDeadlines);
+            const pickupMs = Date.parse(form.get("pickup"));
+            const returnMs = Date.parse(form.get("return"));
+            const pickup = Math.floor(pickupMs / 1000);
+            const returns = Math.floor(returnMs / 1000);
+            if (!Number.isFinite(pickupMs) || !Number.isFinite(returnMs) || !(pickup > Number(state.now) && returns > pickup)) {
+                throw new Error(contractErrors.InvalidDeadlines);
+            }
             return [target.listingId, pickup, returns, { value: target.rentalFee + target.deposit }];
         }
         case "return":
@@ -418,24 +442,44 @@ async function transactionArgs(key, target, form) {
     }
 }
 
+function extractRevertHex(error) {
+    for (const candidate of [
+        error?.data,
+        error?.data?.data,
+        error?.info?.error?.data,
+        error?.info?.error?.data?.data,
+        error?.info?.error?.data?.originalError?.data,
+    ]) {
+        if (typeof candidate === "string" && /^0x[0-9a-fA-F]{8,}$/.test(candidate)) return candidate;
+    }
+    return null;
+}
+
 function errorMessage(error) {
-    if (error.code === "ACTION_REJECTED" || error.code === 4001 || error.info?.error?.code === 4001) {
+    if (error?.code === "ACTION_REJECTED" || error?.code === 4001 || error?.info?.error?.code === 4001) {
         return "Request rejected in MetaMask.";
     }
-    if (error.code === "TRANSACTION_REPLACED" && error.cancelled) return "Transaction cancelled or replaced in MetaMask.";
-    if (error.code === "CALL_EXCEPTION") {
-        const data = error.data;
-        let name = error.revert?.name;
-        if (!name && data) {
+    if (error?.code === "TRANSACTION_REPLACED" && error.cancelled) return "Transaction cancelled or replaced in MetaMask.";
+    const rawMessage = `${error?.shortMessage ?? ""} ${error?.message ?? ""} ${error?.info?.error?.message ?? ""}`;
+    if (error?.code === "NONCE_EXPIRED" || /nonce too (?:low|high)|nonce has already been used/i.test(rawMessage)) {
+        return "MetaMask account nonce is out of sync with Anvil. Open MetaMask → Settings → Advanced → Clear activity tab data, then retry.";
+    }
+    if (error?.code === "INSUFFICIENT_FUNDS" || /insufficient funds/i.test(rawMessage)) {
+        return "Insufficient ETH in this wallet to cover the escrow amount and gas.";
+    }
+    const revertHex = extractRevertHex(error);
+    if (error?.code === "CALL_EXCEPTION" || revertHex) {
+        let name = error?.revert?.name;
+        if (!name && revertHex) {
             try {
-                name = contract.interface.parseError(data)?.name;
+                name = contract?.interface.parseError(revertHex)?.name;
             } catch {
                 return "Transaction reverted.";
             }
         }
         return `Transaction reverted. ${contractErrors[name] ?? ""}`.trim();
     }
-    return error.shortMessage || error.message || "Transaction failed.";
+    return error?.shortMessage || error?.message || "Transaction failed.";
 }
 
 async function submitAction(event) {

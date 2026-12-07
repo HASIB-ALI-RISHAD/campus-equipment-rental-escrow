@@ -92,6 +92,7 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
     const gatewayRequests = new Set();
     const pageErrors = [];
     let rejectFirstPin = true;
+    let failBorrowerMetadataOnce = false;
     async function dashboard(address) {
         const context = await browser.newContext();
         await context.exposeFunction("sendWalletRpc", async ({ method, params }) => {
@@ -104,16 +105,29 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
         });
         await context.addInitScript(({ address }) => {
             let selectedAddress = address;
+            let reconnectAddress = address;
             let chain = "0x7a69";
             let rejectNext = false;
+            let staleNonceNext = false;
+            let failWrapped4902Next = false;
+            const addedChains = [];
             const listeners = new Map();
             function emit(event, value) {
                 listeners.get(event)?.forEach((listener) => listener(value));
             }
             window.testWallet = {
+                addedChains,
                 rejectNext() { rejectNext = true; },
+                failNextWithStaleNonce() { staleNonceNext = true; },
+                failSwitchWithWrapped4902() { failWrapped4902Next = true; },
+                disconnect() {
+                    if (selectedAddress) reconnectAddress = selectedAddress;
+                    selectedAddress = null;
+                    emit("accountsChanged", []);
+                },
                 switchAccount(next) {
                     selectedAddress = next;
+                    reconnectAddress = next;
                     emit("accountsChanged", [next]);
                 },
                 switchChain(next) {
@@ -128,15 +142,35 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
                     listeners.get(event).push(listener);
                 },
                 async request({ method, params }) {
-                    if (method === "eth_accounts" || method === "eth_requestAccounts") return [selectedAddress];
+                    if (method === "eth_accounts") return selectedAddress ? [selectedAddress] : [];
+                    if (method === "eth_requestAccounts") {
+                        if (!selectedAddress) selectedAddress = reconnectAddress;
+                        return [selectedAddress];
+                    }
                     if (method === "eth_chainId") return chain;
                     if (method === "wallet_switchEthereumChain") {
+                        if (failWrapped4902Next) {
+                            failWrapped4902Next = false;
+                            throw Object.assign(new Error("Unrecognized chain ID"), {
+                                code: -32603,
+                                data: { originalError: { code: 4902 } },
+                            });
+                        }
+                        window.testWallet.switchChain(params[0].chainId);
+                        return null;
+                    }
+                    if (method === "wallet_addEthereumChain") {
+                        addedChains.push(params[0]);
                         window.testWallet.switchChain(params[0].chainId);
                         return null;
                     }
                     if (method === "eth_sendTransaction" && rejectNext) {
                         rejectNext = false;
                         throw Object.assign(new Error("User rejected the request"), { code: 4001 });
+                    }
+                    if (method === "eth_sendTransaction" && staleNonceNext) {
+                        staleNonceNext = false;
+                        throw Object.assign(new Error("nonce too high"), { code: -32000 });
                     }
                     const { result, error } = await window.sendWalletRpc({ method, params });
                     if (error) throw Object.assign(new Error(error.message), error);
@@ -175,9 +209,19 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
         });
         await context.route("https://gateway.pinata.cloud/ipfs/**", async (route) => {
             const cid = new URL(route.request().url()).pathname.split("/").at(-1);
+            const entry = content.get(cid);
+            if (failBorrowerMetadataOnce && address === borrower.address && entry?.contentType === "application/json") {
+                failBorrowerMetadataOnce = false;
+                await route.fulfill({
+                    status: 400,
+                    body: "transient gateway failure",
+                    headers: { "access-control-allow-origin": "*" },
+                });
+                return;
+            }
             gatewayRequests.add(cid);
             await route.fulfill({
-                ...(content.get(cid) ?? { status: 404, body: "missing CID" }),
+                ...(entry ?? { status: 404, body: "missing CID" }),
                 headers: { "access-control-allow-origin": "*" },
             });
         });
@@ -225,9 +269,10 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
         });
     }
     await listEquipment("Campus camera", "0.02");
-    await listEquipment("Tripod", "0.01");
     await borrowerPage.getByRole("heading", { name: "Campus camera", exact: true }).waitFor();
-    await borrowerPage.getByRole("heading", { name: "Tripod", exact: true }).waitFor();
+    failBorrowerMetadataOnce = true;
+    await listEquipment("Tripod", "0.01");
+    await borrowerPage.getByRole("heading", { name: "Equipment #2", exact: true }).waitFor();
     await borrowerPage.locator('[data-listing="1"] img').waitFor();
     const cameraCid = (await escrow.listings(1)).ipfsDetailsCID;
     assert(gatewayRequests.has(cameraCid));
@@ -235,13 +280,26 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
     await borrowerPage.getByLabel("Sort by").selectOption("asc");
     assert.equal(await borrowerPage.locator("[data-listing]").first().getAttribute("data-listing"), "2");
 
-    await borrowerPage.evaluate(() => window.testWallet.switchChain("0x1"));
+    await borrowerPage.evaluate(() => {
+        window.testWallet.failSwitchWithWrapped4902();
+        window.testWallet.switchChain("0x1");
+    });
     await borrowerPage.getByText(/Switch MetaMask to the local Anvil network/).waitFor();
     await button(borrowerPage, "Switch to Anvil").click();
     await listing(borrowerPage, 1).getByRole("button", { name: "Book equipment" }).waitFor();
+    await borrowerPage.getByRole("heading", { name: "Tripod", exact: true }).waitFor();
+    const addedChains = await borrowerPage.evaluate(() => window.testWallet.addedChains);
+    assert.equal(addedChains.length, 1);
+    assert.equal(addedChains[0].chainId, "0x7a69");
     await borrowerPage.evaluate((address) => window.testWallet.switchAccount(address), owner.address);
     await borrowerPage.getByRole("heading", { name: "Taylor", exact: true }).waitFor();
     assert.equal(await listing(borrowerPage, 1).getByRole("button", { name: "Book equipment" }).count(), 0);
+    await borrowerPage.evaluate(() => window.testWallet.disconnect());
+    await button(borrowerPage, "Connect MetaMask").waitFor();
+    await borrowerPage.locator("#balance").filter({ hasText: /^—$/ }).waitFor();
+    assert.equal(await listing(borrowerPage, 1).getByRole("button", { name: "Book equipment" }).count(), 0);
+    await button(borrowerPage, "Connect MetaMask").click();
+    await borrowerPage.getByRole("heading", { name: "Taylor", exact: true }).waitFor();
     await borrowerPage.evaluate((address) => window.testWallet.switchAccount(address), borrower.address);
     await borrowerPage.getByRole("heading", { name: "Morgan", exact: true }).waitFor();
 
@@ -258,6 +316,9 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
     await borrowerPage.evaluate(() => window.testWallet.rejectNext());
     await bookDialog.locator('button[type="submit"]').click();
     await bookDialog.getByText("Request rejected in MetaMask.").waitFor();
+    await borrowerPage.evaluate(() => window.testWallet.failNextWithStaleNonce());
+    await bookDialog.locator('button[type="submit"]').click();
+    await bookDialog.getByText(/Clear activity tab data/).waitFor();
     assert.equal(await escrow.bookingCount(), 0n);
     await rpc.send("evm_setAutomine", [false]);
     await bookDialog.locator('button[type="submit"]').click();
