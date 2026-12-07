@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "node script/serve.mjs",
     "export:deployment": "node script/export-deployment.mjs",
+    "test:export": "node --test test/deployment-export.test.mjs",
     "test:browser": "node --test test/browser.test.mjs"
   },
   "dependencies": {
