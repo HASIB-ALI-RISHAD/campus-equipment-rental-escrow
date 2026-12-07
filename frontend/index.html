@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Browse campus equipment, manage bookings, and settle rentals through escrow.">
+    <title>Campus Equipment Rental Escrow</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script src="./config.js"></script>
+    <script type="module" src="./app.js"></script>
+</head>
+<body>
+    <a class="skip" href="#equipment">Skip to equipment</a>
+    <header class="topbar">
+        <div class="shell topbar-inner">
+            <a class="brand" href="#" aria-label="Campus Gear home">
+                <span class="brand-mark" aria-hidden="true">CG</span>
+                <span>Campus Gear</span>
+            </a>
+            <nav aria-label="Dashboard">
+                <a href="#equipment">Equipment</a>
+                <a href="#bookings">Bookings</a>
+            </nav>
+            <button class="button outline" id="connect" type="button">Connect MetaMask</button>
+        </div>
+    </header>
+
+    <main class="shell">
+        <section class="hero" aria-labelledby="page-title">
+            <div class="hero-copy">
+                <p class="eyebrow">Campus equipment rental</p>
+                <h1 id="page-title">The campus<br>gear library.</h1>
+                <p>Borrow equipment for your next event. Rental fees and deposits stay in escrow until settlement.</p>
+                <a class="button light" href="#equipment">Browse equipment <span aria-hidden="true">↓</span></a>
+            </div>
+            <div class="hero-photo" aria-hidden="true"></div>
+        </section>
+
+        <section class="wallet-panel" aria-label="Your wallet">
+            <div class="wallet-identity">
+                <img id="avatar" class="avatar" alt="" hidden>
+                <div>
+                    <p class="eyebrow" id="wallet-role">Your wallet</p>
+                    <h2 id="wallet-name">Connect to get started</h2>
+                    <p id="wallet-detail" class="muted">Checking for MetaMask…</p>
+                </div>
+            </div>
+            <div class="wallet-controls">
+                <div class="wallet-balance">
+                    <span class="eyebrow">Withdrawable balance</span>
+                    <output id="balance">—</output>
+                </div>
+                <button class="button outline" type="button" data-action="claim" id="claim" disabled>Claim funds</button>
+                <button class="button primary" type="button" data-action="register" id="register" hidden>Register profile</button>
+            </div>
+        </section>
+        <p id="connection-status" class="notice" role="status" hidden></p>
+        <p id="transaction-status" class="notice" role="status" aria-atomic="true" hidden></p>
+
+        <section id="equipment" class="dashboard-section" aria-labelledby="equipment-title">
+            <div class="section-heading">
+                <div>
+                    <h2 id="equipment-title">Equipment catalog</h2>
+                    <p class="muted" id="equipment-count">Loading equipment…</p>
+                </div>
+                <button class="button primary" type="button" data-action="list" id="list" hidden>+ List equipment</button>
+            </div>
+            <div class="toolbar">
+                <label for="availability">Availability
+                    <select id="availability">
+                        <option value="all">All equipment</option>
+                        <option value="available">Available</option>
+                        <option value="unavailable">Unavailable</option>
+                    </select>
+                </label>
+                <label for="sort">Sort by
+                    <select id="sort">
+                        <option value="recent">Newest first</option>
+                        <option value="asc">Lowest rental fee</option>
+                        <option value="desc">Highest rental fee</option>
+                    </select>
+                </label>
+                <label for="equipment-scope" id="equipment-scope-label" hidden><span id="equipment-scope-caption">Show listings</span>
+                    <select id="equipment-scope" aria-labelledby="equipment-scope-caption">
+                        <option value="all">All owners</option>
+                        <option value="mine">My listings</option>
+                    </select>
+                </label>
+            </div>
+            <div class="card-grid" id="listing-list" aria-busy="true"></div>
+        </section>
+
+        <section id="bookings" class="dashboard-section" aria-labelledby="bookings-title">
+            <div class="section-heading">
+                <div>
+                    <h2 id="bookings-title">Bookings</h2>
+                    <p class="muted" id="booking-count">Loading bookings…</p>
+                </div>
+                <label for="booking-scope"><span id="booking-scope-caption">Show bookings</span>
+                    <select id="booking-scope" aria-labelledby="booking-scope-caption">
+                        <option value="all">All bookings</option>
+                        <option value="mine" disabled>My bookings</option>
+                        <option value="owner" disabled>Bookings as owner</option>
+                        <option value="borrower" disabled>Bookings as borrower</option>
+                        <option value="disputes">Open disputes</option>
+                    </select>
+                </label>
+            </div>
+            <div class="card-grid bookings-grid" id="booking-list" aria-busy="true"></div>
+        </section>
+    </main>
+
+    <footer class="shell footer">
+        <span>Campus Gear · CSE446</span>
+        <span id="chain-status">Local Anvil network</span>
+    </footer>
+
+    <dialog id="action-dialog" aria-labelledby="action-title">
+        <form id="action-form">
+            <div class="dialog-heading">
+                <h2 id="action-title"></h2>
+                <button class="close" type="button" id="close-dialog" aria-label="Close">×</button>
+            </div>
+            <p class="muted" id="action-description" hidden></p>
+            <fieldset id="action-fields"></fieldset>
+            <p class="notice" id="dialog-status" role="status" aria-atomic="true" hidden></p>
+            <button class="button primary" type="submit" id="action-submit">Confirm</button>
+        </form>
+    </dialog>
+
+    <template id="register-fields">
+        <label>Display name <input name="name" required maxlength="80" autocomplete="nickname"></label>
+        <label>Profile photo <input name="avatar" type="file" accept="image/*" required></label>
+    </template>
+    <template id="list-fields">
+        <label>Equipment name <input name="title" required maxlength="100"></label>
+        <label>Details and condition <textarea name="description" required maxlength="1600" rows="3"></textarea></label>
+        <div class="form-grid">
+            <label>Rental fee (ETH) <input name="fee" required inputmode="decimal" placeholder="0.02"></label>
+            <label>Security deposit (ETH) <input name="deposit" required inputmode="decimal" placeholder="0.08"></label>
+        </div>
+        <label>Condition photo <input name="photo" type="file" accept="image/*" required></label>
+    </template>
+    <template id="book-fields">
+        <div class="form-grid">
+            <label>Pickup deadline <input name="pickup" type="datetime-local" required></label>
+            <label>Return deadline <input name="return" type="datetime-local" required></label>
+        </div>
+    </template>
+    <template id="file-fields">
+        <label><span id="evidence-label">Evidence file</span> <input name="evidence" type="file" required></label>
+    </template>
+    <template id="resolve-fields">
+        <label>Owner's deposit award (ETH) <input name="award" required inputmode="decimal"></label>
+    </template>
+</body>
+</html>

@@ -1,6 +1,6 @@
-# Proposed Locked Contract Interface (`CampusRentalEscrow.sol`)
+# Contract Interface (`CampusRentalEscrow.sol`)
 
-> **Purpose:** Member 1 should finalize/lock this contract interface (`pragma solidity ^0.8.20;`) first so **Member 2 (Frontend & IPFS)** and **Member 3 (Web3 & Event Integrator)** can develop in parallel without breaking changes.
+> This interface matches the contract in [src/CampusRentalEscrow.sol](./src/CampusRentalEscrow.sol) and the exported [frontend ABI](./frontend/abi.js).
 > All monetary values on-chain are denominated in **Wei** (`1 ETH = 10^18 Wei`).
 
 ---
@@ -95,7 +95,7 @@ struct Booking {
 8. **`approveReturn(uint256 _bookingId)`**
    - Owner only; status must be `ReturnReported`.
    - Computes 2% protocol fee on `rentalFee`:
-     - `platformFee = (rentalFee * 2) / 100`
+     - `platformFee = rentalFee / 50` (2%, rounded down to a whole Wei).
      - `withdrawableBalances[coordinator] += platformFee`
      - `withdrawableBalances[owner] += rentalFee - platformFee`
      - `withdrawableBalances[borrower] += deposit`
@@ -133,7 +133,7 @@ mapping(uint256 => Booking) public bookings;
 mapping(address => uint256) public withdrawableBalances;
 ```
 
-*(Note: Client-side JavaScript handles availability filtering and `rentalFee` sorting using free `view` calls to avoid on-chain loop gas overhead.)*
+Listing and booking IDs start at 1. The count is the highest allocated ID. An unused mapping entry has an ID of 0. Client-side JavaScript handles availability filtering and `rentalFee` sorting using `view` calls.
 
 ---
 
@@ -155,7 +155,7 @@ event FundsClaimed(address indexed recipient, uint256 amount);
 
 ---
 
-## 7. Suggested Custom Errors
+## 7. Custom Errors
 
 ```solidity
 error OnlyCoordinator();

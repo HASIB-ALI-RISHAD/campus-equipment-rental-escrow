@@ -24,17 +24,18 @@ Never push untested work directly to `main`. Each member works on their own feat
    git config --global user.name "Your Name"
    git config --global user.email "your-github-email@example.com"
    ```
-3. Clone the repository and install Foundry's `forge-std` library (`lib/` is git-ignored):
+3. Clone the repository and install the dependencies listed in the [README](./README.md).
    ```bash
    git clone <REPO_URL>
    cd campus-equipment-rental-escrow
-   forge install foundry-rs/forge-std --no-git
+   forge install foundry-rs/forge-std@f3dae6e6ee381f25eb6a246f7da9b85c91a68219 --no-git
+   npm ci
    ```
 4. Create your local secret config (never committed):
    ```bash
    cp frontend/config.example.js frontend/config.js
    ```
-   Paste your Pinata JWT inside `frontend/config.js` (and `.env` if needed for CLI).
+   Set the Pinata JWT in the local `frontend/config.js`. The deployment script and `npm run export:deployment` generate `frontend/abi.js` with the ABI and address for the current Anvil instance.
 
 ---
 

@@ -1,8 +1,9 @@
-// Copy this file to `frontend/config.js` and replace with your local values.
-// `frontend/config.js` is listed in .gitignore so your secret Pinata JWT is never committed.
+// Copy to frontend/config.js and add a Pinata key scoped to file and JSON pinning.
+// Serve this file only on localhost. Leave CONTRACT_ADDRESS empty to use abi.js.
 window.APP_CONFIG = {
-    PINATA_JWT: "YOUR_PINATA_JWT_HERE",
-    CONTRACT_ADDRESS: "0xYOUR_DEPLOYED_CONTRACT_ADDRESS",
+    PINATA_JWT: "",
+    CONTRACT_ADDRESS: "",
     CHAIN_ID: 31337,
-    IPFS_GATEWAY: "https://gateway.pinata.cloud/ipfs/"
+    RPC_URL: "http://127.0.0.1:8545",
+    IPFS_GATEWAY: "https://gateway.pinata.cloud/ipfs/",
 };
