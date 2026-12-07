@@ -38,7 +38,7 @@
 
         <section class="wallet-panel" aria-label="Your wallet">
             <div class="wallet-identity">
-                <img id="avatar" class="avatar" alt="" hidden>
+                <img id="avatar" class="avatar" alt="" role="link" tabindex="0" aria-label="Open profile photo on IPFS" hidden>
                 <div>
                     <p class="eyebrow" id="wallet-role">Your wallet</p>
                     <h2 id="wallet-name">Connect to get started</h2>
@@ -130,7 +130,11 @@
 
     <template id="register-fields">
         <label>Display name <input name="name" required maxlength="80" autocomplete="nickname"></label>
-        <label>Profile photo <input name="avatar" type="file" accept="image/*" required></label>
+        <label class="file-picker">Profile photo
+            <input name="avatar" type="file" accept="image/*" required data-file-picker>
+            <span class="file-feedback" data-file-feedback role="status" aria-live="polite">Choose an image up to 10 MB.</span>
+            <img class="file-preview" data-file-preview alt="Selected profile photo preview" hidden>
+        </label>
     </template>
     <template id="list-fields">
         <label>Equipment name <input name="title" required maxlength="100"></label>
@@ -139,7 +143,11 @@
             <label>Rental fee (ETH) <input name="fee" required inputmode="decimal" placeholder="0.02"></label>
             <label>Security deposit (ETH) <input name="deposit" required inputmode="decimal" placeholder="0.08"></label>
         </div>
-        <label>Condition photo <input name="photo" type="file" accept="image/*" required></label>
+        <label class="file-picker">Condition photo
+            <input name="photo" type="file" accept="image/*" required data-file-picker>
+            <span class="file-feedback" data-file-feedback role="status" aria-live="polite">Choose an image up to 10 MB.</span>
+            <img class="file-preview" data-file-preview alt="Selected condition photo preview" hidden>
+        </label>
     </template>
     <template id="book-fields">
         <div class="form-grid">
@@ -148,7 +156,11 @@
         </div>
     </template>
     <template id="file-fields">
-        <label><span id="evidence-label">Evidence file</span> <input name="evidence" type="file" required></label>
+        <label class="file-picker"><span id="evidence-label">Evidence file</span>
+            <input name="evidence" type="file" accept="image/*,application/pdf" required data-file-picker>
+            <span class="file-feedback" data-file-feedback role="status" aria-live="polite">Choose an image or PDF up to 10 MB.</span>
+            <img class="file-preview" data-file-preview alt="Selected evidence preview" hidden>
+        </label>
     </template>
     <template id="resolve-fields">
         <label>Owner's deposit award (ETH) <input name="award" required inputmode="decimal"></label>

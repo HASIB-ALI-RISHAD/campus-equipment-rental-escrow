@@ -58,6 +58,7 @@ function facts(items) {
     for (const [label, value, title] of items) {
         const item = node("div");
         const detail = node("dd", value);
+        if (label === "Required escrow") detail.className = "escrow-total";
         if (title) detail.title = title;
         item.append(node("dt", label), detail);
         list.append(item);
@@ -70,6 +71,7 @@ function card(title, status, warning) {
     const body = node("div", "", "card-body");
     const heading = node("div", "", "card-heading");
     const chip = node("span", status, "status-chip");
+    chip.dataset.status = status.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
     if (warning) chip.dataset.tone = "warning";
     heading.append(node("h3", title), chip);
     body.append(heading);
@@ -94,7 +96,16 @@ function ipfsImage(cid, alt, className) {
     const image = node("img", "", className);
     image.loading = "lazy";
     image.alt = alt;
+    image.role = "link";
+    image.tabIndex = 0;
+    image.title = "Open image on IPFS";
     image.src = url;
+    image.addEventListener("click", () => window.open(url, "_blank", "noopener,noreferrer"));
+    image.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        window.open(url, "_blank", "noopener,noreferrer");
+    });
     image.addEventListener("error", () => image.remove(), { once: true });
     return image;
 }
@@ -151,7 +162,7 @@ export function renderBookings(bookings, wallet, now, busy) {
         article.dataset.booking = booking.bookingId;
         body.append(facts([
             ["Listing", `#${booking.listingId}`],
-            ["Locked", formatEth(booking.rentalFee + booking.deposit)],
+            ["Required escrow", formatEth(booking.rentalFee + booking.deposit)],
             ["Owner", shortAddress(booking.owner), booking.owner],
             ["Borrower", shortAddress(booking.borrower), booking.borrower],
             ["Rental fee", formatEth(booking.rentalFee)],
@@ -178,4 +189,93 @@ export function renderBookings(bookings, wallet, now, busy) {
 export function showCards(container, cards, emptyMessage) {
     container.replaceChildren(...(cards.length ? cards : [node("p", emptyMessage, "empty")]));
     container.setAttribute("aria-busy", "false");
+}
+
+function fileSizeLabel(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function clearFilePreview(input) {
+    const previewUrl = input && previewUrls.get(input);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    if (input) previewUrls.delete(input);
+    const preview = input?.closest(".file-picker")?.querySelector("[data-file-preview]");
+    if (preview) {
+        preview.removeAttribute("src");
+        preview.hidden = true;
+    }
+}
+
+const previewUrls = new Map();
+
+if (typeof document !== "undefined") {
+    document.addEventListener("change", (event) => {
+        const input = event.target;
+        if (!(input instanceof HTMLInputElement) || !input.matches("input[type='file'][data-file-picker]")) return;
+
+        clearFilePreview(input);
+        const field = input.closest(".file-picker");
+        const feedback = field?.querySelector("[data-file-feedback]");
+        const file = input.files?.[0];
+        if (!feedback) return;
+        if (!file) {
+            input.setCustomValidity("");
+            input.removeAttribute("aria-invalid");
+            feedback.textContent = "No file selected.";
+            return;
+        }
+
+        const acceptsPdf = input.accept.split(",").some((type) => type.trim() === "application/pdf");
+        const isImage = file.type.toLowerCase().startsWith("image/");
+        let error = "";
+        if (!file.size) error = "Choose a non-empty file.";
+        else if (file.size > 10 * 1024 * 1024) error = "Choose a file no larger than 10 MB.";
+        else if (!isImage && !(acceptsPdf && file.type.toLowerCase() === "application/pdf")) {
+            error = acceptsPdf ? "Choose an image or PDF file." : "Choose an image file.";
+        }
+
+        input.setCustomValidity(error);
+        if (error) {
+            input.setAttribute("aria-invalid", "true");
+            feedback.textContent = error;
+            return;
+        }
+        input.removeAttribute("aria-invalid");
+        feedback.textContent = `${file.name} · ${fileSizeLabel(file.size)} · pinned to public IPFS when submitted`;
+        if (isImage) {
+            const preview = field.querySelector("[data-file-preview]");
+            if (preview) {
+                const previewUrl = URL.createObjectURL(file);
+                previewUrls.set(input, previewUrl);
+                preview.src = previewUrl;
+                preview.hidden = false;
+            }
+        }
+    });
+
+    document.getElementById("action-dialog")?.addEventListener("close", () => {
+        for (const [input, previewUrl] of previewUrls) {
+            URL.revokeObjectURL(previewUrl);
+            const preview = input.closest(".file-picker")?.querySelector("[data-file-preview]");
+            if (preview) {
+                preview.removeAttribute("src");
+                preview.hidden = true;
+            }
+        }
+        previewUrls.clear();
+    });
+
+    const avatar = document.getElementById("avatar");
+    const openAvatar = () => {
+        if (avatar?.hidden || !avatar?.getAttribute("src")) return;
+        window.open(avatar.src, "_blank", "noopener,noreferrer");
+    };
+    avatar?.addEventListener("click", openAvatar);
+    avatar?.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        openAvatar();
+    });
 }
