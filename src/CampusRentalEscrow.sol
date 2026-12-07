@@ -121,8 +121,12 @@ contract CampusRentalEscrow {
         if (deposit > type(uint256).max - rentalFee) revert InvalidInput();
 
         uint256 listingId = ++listingCount;
-        listings[listingId] =
-            Listing(listingId, msg.sender, rentalFee, deposit, ipfsDetailsCID, ListingStatus.Available);
+        Listing storage listing = listings[listingId]; // A new listing starts Available.
+        listing.listingId = listingId;
+        listing.owner = msg.sender;
+        listing.rentalFee = rentalFee;
+        listing.deposit = deposit;
+        listing.ipfsDetailsCID = ipfsDetailsCID;
         emit EquipmentListed(listingId, msg.sender, rentalFee, deposit, ipfsDetailsCID);
     }
 
@@ -136,23 +140,21 @@ contract CampusRentalEscrow {
         if (listing.status != ListingStatus.Available) revert ListingNotAvailable();
         if (listing.owner == msg.sender) revert CannotBookOwnListing();
         if (pickupDeadline <= block.timestamp || returnDeadline <= pickupDeadline) revert InvalidDeadlines();
-        if (msg.value != listing.rentalFee + listing.deposit) revert IncorrectPaymentAmount();
+        uint256 rentalFee = listing.rentalFee;
+        uint256 deposit = listing.deposit;
+        if (msg.value != rentalFee + deposit) revert IncorrectPaymentAmount();
 
         uint256 bookingId = ++bookingCount;
-        bookings[bookingId] = Booking(
-            bookingId,
-            listingId,
-            listing.owner,
-            msg.sender,
-            listing.rentalFee,
-            listing.deposit,
-            pickupDeadline,
-            returnDeadline,
-            "",
-            "",
-            false,
-            BookingStatus.Booked
-        );
+        // IDs are never reused. The fresh record starts Booked, with no return or evidence.
+        Booking storage booking = bookings[bookingId];
+        booking.bookingId = bookingId;
+        booking.listingId = listingId;
+        booking.owner = listing.owner;
+        booking.borrower = msg.sender;
+        booking.rentalFee = rentalFee;
+        booking.deposit = deposit;
+        booking.pickupDeadline = pickupDeadline;
+        booking.returnDeadline = returnDeadline;
         listing.status = ListingStatus.Unavailable;
         emit BookingCreated(bookingId, listingId, msg.sender, pickupDeadline, returnDeadline);
     }

@@ -5,6 +5,13 @@ import {Test} from "forge-std/Test.sol";
 import {CampusRentalEscrow} from "../src/CampusRentalEscrow.sol";
 
 contract CampusRentalEscrowTest is Test {
+    event BookingCreated(
+        uint256 indexed bookingId,
+        uint256 indexed listingId,
+        address indexed borrower,
+        uint256 pickupDeadline,
+        uint256 returnDeadline
+    );
     event ReturnApproved(uint256 indexed bookingId, address indexed owner, uint256 platformFee);
     event DisputeResolved(uint256 indexed bookingId, uint256 ownerDepositAward, uint256 platformFee);
     event FundsClaimed(address indexed recipient, uint256 amount);
@@ -108,6 +115,83 @@ contract CampusRentalEscrowTest is Test {
         _book();
         assertEq(escrow.listingCount(), 2);
         assertEq(escrow.bookingCount(), 2);
+    }
+
+    function testRebookingAfterDisputePreservesHistoryAndStartsWithEmptyEvidence() public {
+        _pickUp();
+        vm.prank(borrower);
+        escrow.reportReturn(1, "first-return");
+        vm.prank(owner);
+        escrow.openDispute(1, "first-evidence");
+        vm.prank(coordinator);
+        escrow.resolveDispute(1, DEPOSIT / 2);
+
+        vm.deal(visitor, TOTAL);
+        vm.startPrank(visitor);
+        escrow.registerUser("Next borrower", "next-avatar");
+        vm.expectEmit(true, true, true, true, address(escrow));
+        emit BookingCreated(2, 1, visitor, PICKUP + 1, RETURN + 1);
+        escrow.bookEquipment{value: TOTAL}(1, PICKUP + 1, RETURN + 1);
+        vm.stopPrank();
+
+        (
+            uint256 id,
+            uint256 listingId,
+            address storedOwner,
+            address storedBorrower,
+            uint256 fee,
+            uint256 deposit,
+            uint256 pickup,
+            uint256 due,
+            string memory returnCID,
+            string memory evidenceCID,
+            bool reported,
+            CampusRentalEscrow.BookingStatus status
+        ) = escrow.bookings(2);
+        assertEq(id, 2);
+        assertEq(listingId, 1);
+        assertEq(storedOwner, owner);
+        assertEq(storedBorrower, visitor);
+        assertEq(fee, FEE);
+        assertEq(deposit, DEPOSIT);
+        assertEq(pickup, PICKUP + 1);
+        assertEq(due, RETURN + 1);
+        assertEq(returnCID, "");
+        assertEq(evidenceCID, "");
+        assertFalse(reported);
+        assertEq(uint256(status), uint256(CampusRentalEscrow.BookingStatus.Booked));
+
+        (,,,,,,,, returnCID, evidenceCID, reported, status) = escrow.bookings(1);
+        assertEq(returnCID, "first-return");
+        assertEq(evidenceCID, "first-evidence");
+        assertTrue(reported);
+        assertEq(uint256(status), uint256(CampusRentalEscrow.BookingStatus.Resolved));
+    }
+
+    function testClaimsLeaveOtherListingEscrowFullyFunded() public {
+        _pickUp();
+        // The same wallets trade places on a second listing with different Wei amounts.
+        vm.prank(borrower);
+        escrow.listEquipment(99, 100, "other-equipment");
+        vm.deal(owner, 199);
+        vm.prank(owner);
+        escrow.bookEquipment{value: 199}(2, PICKUP, RETURN);
+
+        vm.prank(borrower);
+        escrow.reportReturn(1, "proof");
+        vm.prank(owner);
+        escrow.approveReturn(1);
+        _claim(owner, FEE - FEE / 50);
+        _claim(borrower, DEPOSIT);
+        _claim(coordinator, FEE / 50);
+        assertEq(address(escrow).balance, 199);
+        (,,,,, CampusRentalEscrow.ListingStatus availability) = escrow.listings(2);
+        assertEq(uint256(availability), uint256(CampusRentalEscrow.ListingStatus.Unavailable));
+
+        vm.prank(owner);
+        escrow.cancelBooking(2);
+        _claim(owner, 199);
+        assertEq(address(escrow).balance, 0);
     }
 
     function testCancellationCreditsFullRefundAndAllowsRebooking() public {
