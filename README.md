@@ -64,27 +64,63 @@ Import the first three funded Anvil test accounts using the keys printed by Anvi
 - After a reported return, either party can open a dispute. The Coordinator can award the owner any amount from zero to the full deposit. For non-return, only the owner can open a dispute after the return deadline. Resolution awards the full deposit to the owner and keeps the listing unavailable.
 - Each wallet withdraws its own credits in a separate `claimFunds()` transaction. The dashboard reads public view functions without sending transactions and resynchronizes listings, bookings, and balances on contract events.
 
-## Grading demo (Checkpoints 1–5)
+## Grading demo & two-browser walkthrough (Checkpoints 1–5)
 
-1. **Checkpoint 1 & 2 (Environment, Contract Deployment & Logic):** Show the running Anvil chain and 3 imported MetaMask accounts on Chain ID `31337`, the deployed contract address (`0x5FbDB2315678afecb367f032d93F642f64180aa3`), `frontend/abi.js`, and `forge test -vv --gas-report` (showing **1,439,388** deploy gas, Coordinator isolation, 1-Wei under/overpayment reverts, and 2% protocol fee tests).
-2. **Checkpoint 3 (IPFS Metadata Pipeline):** Register both participant wallets with profile avatars, then list an item with a condition photo (`0.02 ETH` fee, `0.08 ETH` deposit). Open its IPFS details link and photo via the Pinata gateway, and demonstrate the client-side availability filter and rental fee sort.
-3. **Checkpoint 4 (Escrow, Pull-Payment & Revert Proof):** Book with exact payment (`0.10 ETH`), confirm pickup, report return with proof, and approve return. Verify withdrawable balances (**0.0004 ETH** Coordinator, **0.0196 ETH** Owner, **0.08 ETH** Borrower) and claim each balance in a separate `claimFunds()` transaction. Prove wrong-payment and unauthorized-caller reverts against the live node:
+### Live two-browser setup
+Open `http://127.0.0.1:3000` in **two separate browser profiles** side by side:
+- **Window 1 (Coordinator + Owner):** Import Anvil accounts `(0)` (`0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266`, Coordinator) and `(1)` (`0x70997970C51812dc3A010C7d01b50e0d17dc79C8`, Owner) from the keys printed by `anvil` in Terminal 1. Connect both to Campus Gear on `Anvil Localhost` (`http://127.0.0.1:8545`, Chain ID `31337`).
+- **Window 2 (Borrower):** Import Anvil account `(2)` (`0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC`, Borrower) and connect it on `Anvil Localhost`.
+- **Important:** After restarting a fresh `anvil` chain, clear cached nonces in both MetaMask profiles (**Settings → Advanced → Clear activity tab data**).
+
+### Step-by-step Checkpoint 1–5 demonstration (zero page reloads)
+
+1. **Checkpoint 1 & 2 — Environment, Contract Deployment & Role Isolation:**
+   - Select **Account 0 (Coordinator)** in Window 1 and confirm the wallet card displays **`Coordinator workspace`** with **`Register profile`** and **`+ List equipment`** hidden.
+   - Show the running `anvil` node (`31337`), deployed contract (`0x5FbDB2315678afecb367f032d93F642f64180aa3`), [frontend/abi.js](frontend/abi.js), and `forge test -vv --gas-report` (**1,439,388** deploy gas, 12 passing unit/fuzz tests covering Coordinator isolation, 1-Wei under/overpayment reverts, and 2% protocol fee math).
+2. **Checkpoint 3 — IPFS Metadata Pipeline & Client-Side Filter/Sort:**
+   - Switch Window 1 to **Account 1 (Owner)** and click **Register profile** with a display name and an image avatar (`image/*`, ≤ 10 MB). Watch Pinata upload + MetaMask confirm complete and the avatar load from the IPFS gateway.
+   - Click **+ List equipment** in Window 1 to list **Item #1** (e.g. `Canon EOS Camera`, **`0.02 ETH`** rental fee, **`0.08 ETH`** deposit, condition photo), then list **Item #2** (e.g. `Studio Tripod`, **`0.01 ETH`** rental fee, **`0.04 ETH`** deposit, condition photo). Notice Window 1 does not show **Book equipment** on its own listings.
+   - In Window 2 (**Account 2 — Borrower**), click **Register profile** with an image avatar and confirm **both listings + condition photos appear automatically without reloading Window 2**. Click **IPFS details** and the condition photo to verify gateway rendering, then toggle **Availability** and **Sort by** (`Lowest rental fee` / `Highest rental fee`).
+3. **Checkpoint 4 — Escrow Settlement, Separate Pull-Payments & Revert Proofs:**
+   - In Window 2 (Borrower), click **Book equipment** on Item #1 (**`0.10 ETH`** exact escrow) → confirm → watch Window 1 flip live to **`Unavailable`** and **`Booked`**.
+   - In Window 2 (Borrower), click **Confirm pickup** (`In use`) → **Report return** and upload a `.png`/`.jpg`/`.pdf` proof (`Return reported`).
+   - In Window 1 (Owner), open **Return proof** on IPFS, then click **Approve return** (`Resolved`, listing resets to **`Available`**).
+   - Verify live **Withdrawable balance** and click **Claim funds** separately in each wallet:
+     - **Owner (Account 1):** `0.0196 ETH` → `0.0 ETH`
+     - **Borrower (Account 2):** `0.08 ETH` → `0.0 ETH`
+     - **Coordinator (switch Window 1 to Account 0):** `0.0004 ETH` (2% of `0.02 ETH`) → `0.0 ETH`
+   - Run live `cast call` revert proofs against the running Anvil node:
 
 ```sh
-# Wrong Wei payment (0.0999 ETH instead of 0.10 ETH) -> reverts with IncorrectPaymentAmount()
+# Wrong Wei payment (0.0999 ETH instead of 0.10 ETH) -> reverts 0x6992e1ff IncorrectPaymentAmount()
+LATEST=$(cast block latest --field timestamp --rpc-url http://127.0.0.1:8545)
 cast call 0x5FbDB2315678afecb367f032d93F642f64180aa3 \
-  "bookEquipment(uint256,uint256,uint256)" 1 1999999999 2000003600 \
+  "bookEquipment(uint256,uint256,uint256)" 1 $((LATEST + 3600)) $((LATEST + 7200)) \
   --from 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC --value 0.0999ether \
   --rpc-url http://127.0.0.1:8545
 
-# Unauthorized role call (Coordinator attempting to register) -> reverts with CoordinatorCannotParticipate()
+# Unauthorized role call (Coordinator attempting to register) -> reverts 0xf2495225 CoordinatorCannotParticipate()
 cast call 0x5FbDB2315678afecb367f032d93F642f64180aa3 \
   "registerUser(string,string)" "Admin" "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi" \
   --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 \
   --rpc-url http://127.0.0.1:8545
+
+# Owner attempting to book their own listing -> reverts 0x740d814e CannotBookOwnListing()
+cast call 0x5FbDB2315678afecb367f032d93F642f64180aa3 \
+  "bookEquipment(uint256,uint256,uint256)" 1 $((LATEST + 3600)) $((LATEST + 7200)) \
+  --from 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 --value 0.1ether \
+  --rpc-url http://127.0.0.1:8545
 ```
 
-4. **Checkpoint 5 (Dispute Arbitration & Live Two-Window Event Sync):** Book the item again, confirm pickup, report return, and open a post-return dispute with evidence. Resolve it as the Coordinator with a **0.03 ETH** owner deposit award and verify live updates in the second browser window **without reloading** (**0.0004 ETH** Coordinator, **0.0496 ETH** Owner, **0.05 ETH** Borrower). To demonstrate a live overdue non-return dispute (award locked read-only to full `0.08 ETH` deposit, listing remains `Unavailable`), advance Anvil time past `returnDeadline`:
+4. **Checkpoint 5 — Dispute Arbitration & Live Two-Window Sync:**
+   - Keep Window 1 on **Account 0 (Coordinator)**.
+   - In Window 2 (Borrower), book Item #1 again (`0.10 ETH`) → **Confirm pickup** → **Report return** (with proof) → click **Open dispute** and upload evidence (`.png`/`.jpg`/`.pdf`).
+   - Watch Window 1 update live (without reloading) to **`Disputed`**, showing **Return proof**, **Dispute evidence**, and **Resolve dispute**.
+   - Click **Resolve dispute** as Coordinator in Window 1, enter **`0.03`** ETH owner deposit award, and confirm. Watch Window 2 update live to **`Resolved`** and verify exact escrow conservation across all three wallets:
+     - **Coordinator (Account 0):** `0.0004 ETH`
+     - **Owner (switch Window 1 to Account 1):** `0.0496 ETH` (`0.0196 ETH` net fee + `0.03 ETH` award)
+     - **Borrower (Window 2):** `0.05 ETH` (`0.08 ETH - 0.03 ETH`)
+   - *(Optional overdue non-return demo)* Leave a booking in **`In use`** and advance Anvil time past `returnDeadline` to show Owner opening a non-return dispute where the Coordinator award input locks `readOnly` to the full `0.08 ETH` deposit and the listing stays **`Unavailable`**:
 
 ```sh
 cast rpc evm_increaseTime 7201 --rpc-url http://127.0.0.1:8545
@@ -102,6 +138,6 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-The browser suite starts its own Anvil node, deploys the compiled contract, and exercises real escrow transactions across separate Chromium sessions. Its wallet adapter implements the MetaMask provider interface, and its Pinata responses are mocked. A separate live check uploaded an image and its JSON to Pinata, stored the JSON CID in an Anvil listing, and rendered the image through the IPFS gateway. Use real MetaMask profiles and a local Pinata JWT for the presentation.
+The browser suite starts its own Anvil node, deploys the compiled contract, and exercises real escrow transactions across separate Chromium sessions. Its wallet adapter implements the MetaMask provider interface, and its Pinata responses are mocked. The full Checkpoints 1–5 flow was also verified live across two separate browser profiles using real MetaMask extensions and Pinata IPFS uploads (`0.0004` / `0.0196` / `0.08 ETH` normal claims, live custom-error reverts, and `0.0004` / `0.0496` / `0.05 ETH` dispute arbitration with zero-reload event sync). Use real MetaMask profiles and a local Pinata JWT for the presentation.
 
 Catalog header photo by [Ahmadreza Rezaie on Unsplash](https://unsplash.com/photos/MDtSuHD6Hro).
