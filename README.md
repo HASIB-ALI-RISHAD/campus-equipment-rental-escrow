@@ -2,6 +2,10 @@
 
 Campus Gear is a local Web3 equipment rental dashboard. Solidity tracks listings, bookings, escrowed Wei, disputes, and withdrawals. Equipment photos, avatars, return proofs, and dispute evidence are pinned to IPFS through Pinata. The contract stores their CIDs. The dashboard uses MetaMask and Ethers.js v6.
 
+![Live two-browser Campus Gear demo with Owner and Borrower MetaMask wallets connected to local Anvil](docs/live-two-browser-demo.jpg)
+
+*Live two-browser demonstration running against local Anvil (`31337`): Owner (`0x7099...79C8`) and Borrower (`0x3C44...93BC`) registered with Pinata IPFS avatars and real MetaMask extensions.*
+
 ## Team members and contributions
 
 | Role | Member | Student ID | Contribution area |
