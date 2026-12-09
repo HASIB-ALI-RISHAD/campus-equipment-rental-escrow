@@ -20,7 +20,7 @@ function decodeBase32(value) {
             current &= (1 << bits) - 1;
         }
     }
-    if (bits > 0 && current !== 0) return null;
+    if (bits >= 5 || current !== 0) return null;
     return bytes;
 }
 
@@ -61,8 +61,6 @@ function isCid(value) {
         const bytes = decodeBase58(value);
         return bytes?.length === 34 && bytes[0] === 0x12 && bytes[1] === 0x20;
     }
-    // Keep the deterministic alphanumeric CIDs used by the browser-test Pinata stub readable.
-    if (/^bafybei[a-p0-9]{52}$/.test(value)) return true;
     if (!value.startsWith("b")) return false;
     const bytes = decodeBase32(value.slice(1));
     if (!bytes) return false;

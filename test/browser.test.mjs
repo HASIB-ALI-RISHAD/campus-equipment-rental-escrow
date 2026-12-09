@@ -1,15 +1,46 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { ContractFactory, JsonRpcProvider, parseEther } from "ethers";
+import { ContractFactory, JsonRpcProvider, encodeBase58, parseEther } from "ethers";
 import { chromium } from "playwright";
+import { ipfsUrl } from "../frontend/ipfsHelper.js";
 
 const root = new URL("../", import.meta.url);
 const photo = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=", "base64");
 const photoInput = { name: "photo.png", mimeType: "image/png", buffer: photo };
+
+function sha256Multihash(body) {
+    const digest = createHash("sha256").update(body).digest();
+    return Buffer.concat([Buffer.from([0x12, digest.length]), digest]);
+}
+
+function rawCid(body) {
+    // CIDv1 with the raw codec and a SHA-256 multihash.
+    const bytes = Buffer.concat([Buffer.from([0x01, 0x55]), sha256Multihash(body)]);
+    const bits = Array.from(bytes, (byte) => byte.toString(2).padStart(8, "0")).join("");
+    const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+    let cid = "b";
+    for (let offset = 0; offset < bits.length; offset += 5) {
+        const chunk = bits.slice(offset, offset + 5).padEnd(5, "0");
+        cid += alphabet[Number.parseInt(chunk, 2)];
+    }
+    return cid;
+}
+
+test("IPFS gateway links require a well-formed CID", () => {
+    const gateway = "https://gateway.pinata.cloud/ipfs/";
+    const cidV0 = encodeBase58(sha256Multihash(photo));
+    const cidV1 = rawCid(photo);
+    assert.equal(ipfsUrl(cidV0), gateway + cidV0);
+    assert.equal(ipfsUrl(cidV1), gateway + cidV1);
+    assert.equal(ipfsUrl("bafybei" + "0".repeat(52)), "");
+    assert.equal(ipfsUrl(cidV1 + "a"), "");
+    assert.equal(ipfsUrl(cidV1.slice(0, -1)), "");
+});
 
 async function unusedPort() {
     const server = createServer();
@@ -92,7 +123,8 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
     const gatewayRequests = new Set();
     const pageErrors = [];
     let rejectFirstPin = true;
-    let failBorrowerMetadataOnce = false;
+    let borrowerTripodRequestFailed = false;
+    const tripodMetadata = Promise.withResolvers();
     async function dashboard(address) {
         const context = await browser.newContext();
         await context.exposeFunction("sendWalletRpc", async ({ method, params }) => {
@@ -191,17 +223,19 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
                 await route.fulfill({ status: 401, headers: { "access-control-allow-origin": "*" } });
                 return;
             }
-            const cid = `bafybei${(content.size + 1).toString(26).padStart(52, "a")}`;
+            let entry;
             if (request.url().endsWith("/pinJSONToIPFS")) {
                 const json = request.postDataJSON().pinataContent;
                 assert(content.has(json.photoCID));
                 assert(json.title && json.description);
-                content.set(cid, { contentType: "application/json", body: JSON.stringify(json) });
+                entry = { contentType: "application/json", body: JSON.stringify(json) };
             } else {
                 assert(request.headers()["content-type"].startsWith("multipart/form-data"));
                 assert(request.postDataBuffer().includes(Buffer.from("photo.png")));
-                content.set(cid, { contentType: "image/png", body: photo });
+                entry = { contentType: "image/png", body: photo };
             }
+            const cid = rawCid(entry.body);
+            content.set(cid, entry);
             await route.fulfill({
                 json: { IpfsHash: cid },
                 headers: { "access-control-allow-origin": "*" },
@@ -210,14 +244,19 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
         await context.route("https://gateway.pinata.cloud/ipfs/**", async (route) => {
             const cid = new URL(route.request().url()).pathname.split("/").at(-1);
             const entry = content.get(cid);
-            if (failBorrowerMetadataOnce && address === borrower.address && entry?.contentType === "application/json") {
-                failBorrowerMetadataOnce = false;
-                await route.fulfill({
-                    status: 400,
-                    body: "transient gateway failure",
-                    headers: { "access-control-allow-origin": "*" },
-                });
-                return;
+            const isBorrowerTripodRequest = address === borrower.address && entry?.contentType === "application/json"
+                && JSON.parse(entry.body).title === "Tripod";
+            if (isBorrowerTripodRequest) {
+                if (!borrowerTripodRequestFailed) {
+                    borrowerTripodRequestFailed = true;
+                    await route.fulfill({
+                        status: 503,
+                        body: "transient gateway failure",
+                        headers: { "access-control-allow-origin": "*" },
+                    });
+                    return;
+                }
+                await tripodMetadata.promise;
             }
             gatewayRequests.add(cid);
             await route.fulfill({
@@ -270,9 +309,15 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
     }
     await listEquipment("Campus camera", "0.02");
     await borrowerPage.getByRole("heading", { name: "Campus camera", exact: true }).waitFor();
-    failBorrowerMetadataOnce = true;
-    await listEquipment("Tripod", "0.01");
-    await borrowerPage.getByRole("heading", { name: "Equipment #2", exact: true }).waitFor();
+    // Let the gateway retry succeed after the borrower has seen the fallback heading.
+    try {
+        await listEquipment("Tripod", "0.01");
+        await listing(borrowerPage, 2).getByRole("heading", { name: "Equipment #2", exact: true }).waitFor();
+    } finally {
+        tripodMetadata.resolve();
+    }
+    await listing(borrowerPage, 2).getByRole("heading", { name: "Tripod", exact: true }).waitFor();
+    assert(borrowerTripodRequestFailed);
     await borrowerPage.locator('[data-listing="1"] img').waitFor();
     const cameraCid = (await escrow.listings(1)).ipfsDetailsCID;
     assert(gatewayRequests.has(cameraCid));
@@ -287,7 +332,6 @@ test("rental and dispute dashboards sync across browser sessions on Anvil", { ti
     await borrowerPage.getByText(/Switch MetaMask to the local Anvil network/).waitFor();
     await button(borrowerPage, "Switch to Anvil").click();
     await listing(borrowerPage, 1).getByRole("button", { name: "Book equipment" }).waitFor();
-    await borrowerPage.getByRole("heading", { name: "Tripod", exact: true }).waitFor();
     const addedChains = await borrowerPage.evaluate(() => window.testWallet.addedChains);
     assert.equal(addedChains.length, 1);
     assert.equal(addedChains[0].chainId, "0x7a69");
